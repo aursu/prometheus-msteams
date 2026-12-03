@@ -297,9 +297,10 @@ func Test_defaultCard_where(t *testing.T) {
 			name: "Kubernetes object from its label",
 			labels: template.KV{"alertname": "KubeDeploymentReplicasMismatch", "severity": "warning",
 				"env": "prod", "cluster": "prod-1", "namespace": "web", "deployment": "api", "job": "kube-state-metrics"},
-			where:     "Env: prod · Cluster: prod-1 · Namespace/web · Deployment/api",
-			facts:     []string{"job"},
-			noneFacts: []string{"env", "cluster", "namespace", "deployment"},
+			where: "Env: prod · Cluster: prod-1 · Namespace/web · Deployment/api",
+			// job is the exporter's (kube-state-metrics), not the object's.
+			facts:     []string{},
+			noneFacts: []string{"env", "cluster", "namespace", "deployment", "job"},
 		},
 		{
 			name: "every part; the object label wins over the Kubernetes labels",
@@ -446,6 +447,62 @@ func Test_defaultCard_groupSharedSummary(t *testing.T) {
 	}
 	if got, want := actionTitles(card), []string{"Alertmanager", "Silence", "Graph"}; !slices.Equal(got, want) {
 		t.Errorf("buttons = %q, want %q", got, want)
+	}
+}
+
+// A group about different Kubernetes objects of one kind, from
+// kube-state-metrics: the alerts share the exporter's pod, instance and job
+// but not the object. The card must not present the exporter's pod as the
+// object: the where line stops at the namespace, the table has a row per
+// Deployment with its own description, the exporter's labels are no facts,
+// and a resolved row says when it ended.
+func Test_defaultCard_groupOfObjects(t *testing.T) {
+	labels := func(deployment string) template.KV {
+		return template.KV{"alertname": "KubeDeploymentRolloutStuck", "severity": "warning",
+			"env": "test", "cluster": "test-1", "namespace": "web", "deployment": deployment,
+			"reason": "ProgressDeadlineExceeded", "job": "kube-state-metrics",
+			"instance": "10.0.0.17:8080", "pod": "kube-state-metrics-6657bcf666-7jsxx"}
+	}
+	ann := func(deployment string) template.KV {
+		return template.KV{"summary": "Deployment rollout is not progressing.",
+			"description": fmt.Sprintf("Rollout of deployment web/%s is not progressing for longer than 15 minutes.", deployment)}
+	}
+	card := renderDefault(t, group("firing",
+		alertAt("firing", 150, labels("api"), ann("api")),
+		alertAt("resolved", 40, labels("api-cron"), ann("api-cron")),
+		alertAt("resolved", 30, labels("api-scheduler"), ann("api-scheduler"))))
+
+	texts := textsOf(card)
+	if !slices.Contains(texts, "Env: test · Cluster: test-1 · Namespace/web") {
+		t.Errorf("no where line ending at the namespace in %q", texts)
+	}
+	// "All labels and annotations" is a FactSet, so no TextBlock may name it.
+	for _, s := range texts {
+		if strings.Contains(s, "Pod/") || strings.Contains(s, "kube-state-metrics-6657bcf666-7jsxx") {
+			t.Errorf("the exporter's pod is shown as the object: %q", s)
+		}
+	}
+	for _, l := range []string{"pod", "instance", "job"} {
+		if slices.Contains(summaryFactTitles(card), l) {
+			t.Errorf("the exporter's %s is a fact", l)
+		}
+	}
+	if !slices.Contains(summaryFactTitles(card), "reason") {
+		t.Errorf("fact titles = %q, want reason kept", summaryFactTitles(card))
+	}
+	if !slices.Contains(texts, "Affected deployments (3)") {
+		t.Errorf("no section \"Affected deployments (3)\" in %q", texts)
+	}
+	want := []string{"deployment", "since",
+		"api", ann("api")["description"], "{{TIME(2026-11-09T18:14:00Z)}}",
+		"api-cron", ann("api-cron")["description"], "resolved {{TIME(2026-11-09T20:44:00Z)}}",
+		"api-scheduler", ann("api-scheduler")["description"], "resolved {{TIME(2026-11-09T20:44:00Z)}}"}
+	if got := textsOf(findElements(card, "Table")[0]); !slices.Equal(got, want) {
+		t.Errorf("table = %q, want %q", got, want)
+	}
+	// The shared summary once, at the top; the descriptions only in the table.
+	if n := strings.Count(strings.Join(texts, "\n"), "Deployment rollout is not progressing."); n != 1 {
+		t.Errorf("summary shown %d times, want once", n)
 	}
 }
 

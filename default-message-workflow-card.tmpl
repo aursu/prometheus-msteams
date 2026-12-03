@@ -52,9 +52,17 @@
       (list "deployment" "Deployment") (list "statefulset" "StatefulSet") (list "daemonset" "DaemonSet")
       (list "cronjob" "CronJob") (list "job_name" "Job") (list "persistentvolumeclaim" "PersistentVolumeClaim")
       (list "horizontalpodautoscaler" "HorizontalPodAutoscaler") (list "pod" "Pod") (list "node" "Node") -}}
-{{- /* In a group, the label that tells the alerts apart: the first of these
-       that the alerts do not all share. It heads the table's first column. */ -}}
+{{- /* In a group, the label that tells the alerts apart: the Kubernetes
+       object's label when the alerts are about different objects, else the
+       first of these that the alerts do not all share. It heads the table's
+       first column. */ -}}
 {{- $rowLabels := stringSlice "host" "instance" "pod" "name" "job" "container" -}}
+{{- /* Labels of the exporter that produced the metric, not of the thing the
+       alert is about: an alert about a Kubernetes object (a Deployment from
+       kube-state-metrics) carries the exporter's instance, job and pod. They
+       are left out of the facts and never name the object; "All labels and
+       annotations" still has them. A pod alert keeps its pod. */ -}}
+{{- $exporterLabels := stringSlice "instance" "job" "pod" -}}
 {{- /* Annotations shown in their own place, so not repeated under "All
        labels and annotations". */ -}}
 {{- $shownAnnotations := stringSlice "title" "summary" "description" "access" "check" "mitigate" "runbook_url" "runbook"
@@ -92,10 +100,31 @@
   {{- $summary = index $first.Annotations "summary" -}}
   {{- $description = index $first.Annotations "description" -}}
 {{- end -}}
+{{- /* The Kubernetes object the alerts are about, when they have no
+       "object" label: the first of $objectLabels the first alert has - its
+       kind, not the value, which may differ between the alerts of a group.
+       Taken from one alert, not from the labels the group shares: a group of
+       three Deployments shares the exporter's pod label but no deployment, and
+       must not be shown as that pod. */ -}}
+{{- $objKey := "" -}}
+{{- $objKind := "" -}}
+{{- if not (index $first.Labels "object") -}}
+  {{- range $objectLabels -}}
+    {{- if and (not $objKey) (index $first.Labels (index . 0)) }}{{ $objKey = index . 0 }}{{ $objKind = index . 1 }}{{ end -}}
+  {{- end -}}
+{{- end -}}
 {{- $rowKey := "" -}}
+{{- $rowTitle := "" -}}
 {{- if not $one -}}
-  {{- range $rowLabels -}}
-    {{- if and (not $rowKey) (index $first.Labels .) (not (index $.CommonLabels .)) }}{{ $rowKey = . }}{{ end -}}
+  {{- if and $objKey (not (index .CommonLabels $objKey)) -}}
+    {{- /* Different objects of one kind: a row per object, "Affected
+           deployments (3)". */ -}}
+    {{- $rowKey = $objKey -}}
+    {{- $rowTitle = lower $objKind -}}
+  {{- else -}}
+    {{- range $rowLabels -}}
+      {{- if and (not $rowKey) (index $first.Labels .) (not (index $.CommonLabels .)) }}{{ $rowKey = . }}{{ $rowTitle = . }}{{ end -}}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 
@@ -118,16 +147,10 @@
   {{- with $value }}{{ $where = append $where (printf "%s: %s" $partTitle (mdEscape .)) }}{{ end -}}
 {{- end -}}
 {{- with index $at "namespace" }}{{ $where = append $where (printf "Namespace/%s" (mdEscape .)) }}{{ end -}}
-{{- $objKey := "" -}}
+{{- /* The object only when the alert (for a group: all its alerts) is about
+       that one object; different objects are the rows of the table. */ -}}
 {{- $object := index $at "object" -}}
-{{- if not $object -}}
-  {{- range $objectLabels -}}
-    {{- if and (not $object) (index $at (index . 0)) -}}
-      {{- $objKey = index . 0 -}}
-      {{- $object = printf "%s/%s" (index . 1) (index $at $objKey) -}}
-    {{- end -}}
-  {{- end -}}
-{{- end -}}
+{{- if and (not $object) $objKey (index $at $objKey) }}{{ $object = printf "%s/%s" $objKind (index $at $objKey) }}{{ end -}}
 {{- with $object }}{{ $where = append $where (mdEscape .) }}{{ end -}}
 {{- $whereText := join " · " $where -}}
 
@@ -251,7 +274,11 @@
        the contact label last. KV.Remove returns a copy without the given
        names. */ -}}
 {{- $facts := list -}}
-{{- range $k, $v := (($at.Remove $hiddenLabels).Remove (stringSlice $objKey)).Remove (stringSlice $contactLabel) -}}
+{{- $factLabels := (($at.Remove $hiddenLabels).Remove (stringSlice $objKey)).Remove (stringSlice $contactLabel) -}}
+{{- if $objKey -}}
+  {{- if eq $objKey "pod" }}{{ $factLabels = $factLabels.Remove (stringSlice "instance" "job") }}{{ else }}{{ $factLabels = $factLabels.Remove $exporterLabels }}{{ end -}}
+{{- end -}}
+{{- range $k, $v := $factLabels -}}
   {{- $facts = append $facts (dict "title" (mdEscape $k) "value" (mdEscape $v)) -}}
 {{- end -}}
 {{- with $contactLabel }}{{ with index $at . }}{{ $facts = append $facts (dict "title" (mdEscape $contactLabel) "value" (mdEscape .)) }}{{ end }}{{ end -}}
@@ -272,7 +299,7 @@
   {{- /* A dashboard the alerts do not share is linked from each row. */ -}}
   {{- $sharedDashboard := index .CommonAnnotations "dashboard_url" -}}
   {{- $rows := list (dict "type" "TableRow" "cells" (list
-        (dict "type" "TableCell" "items" (list (dict "type" "TextBlock" "text" ($rowKey | default "alert") "weight" "Bolder")))
+        (dict "type" "TableCell" "items" (list (dict "type" "TextBlock" "text" ($rowTitle | default "alert") "weight" "Bolder")))
         (dict "type" "TableCell" "items" (list (dict "type" "TextBlock" "text" "since" "weight" "Bolder" "horizontalAlignment" "Right"))))) -}}
   {{- /* range with two variables: $i is the alert's position, and the dot
          is still the alert itself. */ -}}
@@ -305,9 +332,13 @@
     {{- else if $name -}}
       {{- $what = append $what $name -}}
     {{- end -}}
-    {{- /* Each alert's own summary, when the group has none in common. */ -}}
+    {{- /* Each alert's own summary and description, when the group has none
+           in common (the shared ones are at the top of the card). */ -}}
     {{- if not $summary -}}
       {{- with index .Annotations "summary" }}{{ $what = append $what (dict "type" "TextBlock" "text" (mdEscape .) "wrap" true "isSubtle" true "spacing" "None") }}{{ end -}}
+    {{- end -}}
+    {{- if not $description -}}
+      {{- with index .Annotations "description" }}{{ $what = append $what (dict "type" "TextBlock" "text" (mdEscape .) "wrap" true "isSubtle" true "spacing" "None") }}{{ end -}}
     {{- end -}}
     {{- if not $what }}{{ $what = append $what (dict "type" "TextBlock" "text" (index .Labels "alertname" | mdEscape) "wrap" true) }}{{ end -}}
     {{- if $details -}}
@@ -315,14 +346,19 @@
       {{- range splitList "\n" $details }}{{ if trim . }}{{ $lines = append $lines (dict "type" "TextBlock" "text" (trimSuffix "\r" . | mdEscape) "fontType" "Monospace" "size" "Small" "wrap" true "spacing" "Small") }}{{ end }}{{ end -}}
       {{- $what = append $what (dict "type" "Container" "id" (printf "%s-body" $id) "isVisible" false "style" "emphasis" "spacing" "Small" "items" $lines) -}}
     {{- end -}}
+    {{- /* since: when it started; a resolved alert says when it ended. */ -}}
     {{- $since := "resolved" -}}
-    {{- if eq .Status "firing" }}{{ $since = printf "{{TIME(%s)}}" (dateInZone $rfc3339 .StartsAt "UTC") }}{{ end -}}
+    {{- if eq .Status "firing" -}}
+      {{- $since = printf "{{TIME(%s)}}" (dateInZone $rfc3339 .StartsAt "UTC") -}}
+    {{- else if not .EndsAt.IsZero -}}
+      {{- $since = printf "resolved {{TIME(%s)}}" (dateInZone $rfc3339 .EndsAt "UTC") -}}
+    {{- end -}}
     {{- $rows = append $rows (dict "type" "TableRow" "cells" (list
           (dict "type" "TableCell" "items" $what)
           (dict "type" "TableCell" "items" (list (dict "type" "TextBlock" "text" $since "isSubtle" true "horizontalAlignment" "Right"))))) -}}
   {{- end -}}
   {{- $sectionTitle := printf "Alerts (%d)" $n -}}
-  {{- with $rowKey }}{{ $sectionTitle = printf "Affected %ss (%d)" . $n }}{{ end -}}
+  {{- with $rowTitle }}{{ $sectionTitle = printf "Affected %ss (%d)" . $n }}{{ end -}}
   {{- /* maxHeight (Teams): about six rows show, the rest scroll. */ -}}
   {{- $sections = append $sections (dict "id" "alerts" "title" $sectionTitle "icon" "Table" "hint" "" "items" (list
         (dict "type" "Container" "maxHeight" "220px" "items" (list

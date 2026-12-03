@@ -120,8 +120,10 @@ func Test_sizeLimiter_largeGroup(t *testing.T) {
 		t.Errorf("no warning logged: %s", logs.String())
 	}
 
-	// As many as fit: one alert more would not.
-	more, err := defaultCard(t).Convert(context.Background(), withAlerts(msg, firingFirst(msg.Alerts)[:shown+1], 0))
+	// As many as fit: one alert more would not. Measured as the limiter
+	// builds it - with the "N more alerts not shown" line for the rest; without
+	// that line the card is a few bytes smaller and can fit by a byte.
+	more, err := defaultCard(t).Convert(context.Background(), withAlerts(msg, firingFirst(msg.Alerts)[:shown+1], total-shown-1))
 	if err != nil {
 		t.Fatal(err)
 	}

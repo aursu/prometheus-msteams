@@ -297,9 +297,10 @@ func Test_defaultCard_where(t *testing.T) {
 			name: "Kubernetes object from its label",
 			labels: template.KV{"alertname": "KubeDeploymentReplicasMismatch", "severity": "warning",
 				"env": "prod", "cluster": "prod-1", "namespace": "web", "deployment": "api", "job": "kube-state-metrics"},
-			where:     "Env: prod · Cluster: prod-1 · Namespace/web · Deployment/api",
-			facts:     []string{"job"},
-			noneFacts: []string{"env", "cluster", "namespace", "deployment"},
+			where: "Env: prod · Cluster: prod-1 · Namespace/web · Deployment/api",
+			// job is the exporter's (kube-state-metrics), not the object's.
+			facts:     []string{},
+			noneFacts: []string{"env", "cluster", "namespace", "deployment", "job"},
 		},
 		{
 			name: "every part; the object label wins over the Kubernetes labels",
@@ -449,6 +450,62 @@ func Test_defaultCard_groupSharedSummary(t *testing.T) {
 	}
 }
 
+// A group about different Kubernetes objects of one kind, from
+// kube-state-metrics: the alerts share the exporter's pod, instance and job
+// but not the object. The card must not present the exporter's pod as the
+// object: the where line stops at the namespace, the table has a row per
+// Deployment with its own description, the exporter's labels are no facts,
+// and a resolved row says when it ended.
+func Test_defaultCard_groupOfObjects(t *testing.T) {
+	labels := func(deployment string) template.KV {
+		return template.KV{"alertname": "KubeDeploymentRolloutStuck", "severity": "warning",
+			"env": "test", "cluster": "test-1", "namespace": "web", "deployment": deployment,
+			"reason": "ProgressDeadlineExceeded", "job": "kube-state-metrics",
+			"instance": "10.0.0.17:8080", "pod": "kube-state-metrics-6657bcf666-7jsxx"}
+	}
+	ann := func(deployment string) template.KV {
+		return template.KV{"summary": "Deployment rollout is not progressing.",
+			"description": fmt.Sprintf("Rollout of deployment web/%s is not progressing for longer than 15 minutes.", deployment)}
+	}
+	card := renderDefault(t, group("firing",
+		alertAt("firing", 150, labels("api"), ann("api")),
+		alertAt("resolved", 40, labels("api-cron"), ann("api-cron")),
+		alertAt("resolved", 30, labels("api-scheduler"), ann("api-scheduler"))))
+
+	texts := textsOf(card)
+	if !slices.Contains(texts, "Env: test · Cluster: test-1 · Namespace/web") {
+		t.Errorf("no where line ending at the namespace in %q", texts)
+	}
+	// "All labels and annotations" is a FactSet, so no TextBlock may name it.
+	for _, s := range texts {
+		if strings.Contains(s, "Pod/") || strings.Contains(s, "kube-state-metrics-6657bcf666-7jsxx") {
+			t.Errorf("the exporter's pod is shown as the object: %q", s)
+		}
+	}
+	for _, l := range []string{"pod", "instance", "job"} {
+		if slices.Contains(summaryFactTitles(card), l) {
+			t.Errorf("the exporter's %s is a fact", l)
+		}
+	}
+	if !slices.Contains(summaryFactTitles(card), "reason") {
+		t.Errorf("fact titles = %q, want reason kept", summaryFactTitles(card))
+	}
+	if !slices.Contains(texts, "Affected deployments (3)") {
+		t.Errorf("no section \"Affected deployments (3)\" in %q", texts)
+	}
+	want := []string{"deployment", "since",
+		"api", ann("api")["description"], "{{TIME(2026-11-09T18:14:00Z)}}",
+		"api-cron", ann("api-cron")["description"], "resolved {{TIME(2026-11-09T20:44:00Z)}}",
+		"api-scheduler", ann("api-scheduler")["description"], "resolved {{TIME(2026-11-09T20:44:00Z)}}"}
+	if got := textsOf(findElements(card, "Table")[0]); !slices.Equal(got, want) {
+		t.Errorf("table = %q, want %q", got, want)
+	}
+	// The shared summary once, at the top; the descriptions only in the table.
+	if n := strings.Count(strings.Join(texts, "\n"), "Deployment rollout is not progressing."); n != 1 {
+		t.Errorf("summary shown %d times, want once", n)
+	}
+}
+
 // A group whose alerts have their own summaries: no shared summary line,
 // each row shows its alert's; troubleshooting is the first alert's, and the
 // card says so.
@@ -552,7 +609,8 @@ func Test_defaultCard_noExternalURL(t *testing.T) {
 
 // The dashboard_url and alert_url annotations: the Dashboard and Alert rule
 // buttons, first, also on a resolved card. A group gets only the links its
-// alerts share; a dashboard they do not share is linked from each row.
+// alerts share; a dashboard they do not share is linked from each row. With
+// a dashboard there is no Graph button: the dashboard shows the alert better.
 func Test_defaultCard_links(t *testing.T) {
 	const ruleURL = "https://grafana.example.org/alerting/list?search=EndpointDown"
 	dashboard := func(name string) string { return "https://grafana.example.org/d/site?var-target=" + name }
@@ -572,14 +630,14 @@ func Test_defaultCard_links(t *testing.T) {
 			name: "one alert",
 			msg: group("firing", alert("firing", "www.example.org",
 				template.KV{"dashboard_url": " " + dashboard("www") + "\n", "alert_url": ruleURL, "runbook_url": "https://runbooks.example.org/x"})),
-			buttons: []string{"Dashboard", "Alert rule", "Alertmanager", "Silence", "Runbook", "Graph"},
+			buttons: []string{"Dashboard", "Alert rule", "Alertmanager", "Silence", "Runbook"},
 			urls:    map[string]string{"Dashboard": dashboard("www"), "Alert rule": ruleURL},
 		},
 		{
 			name: "resolved keeps the links",
 			msg: group("resolved", alert("resolved", "www.example.org",
 				template.KV{"dashboard_url": dashboard("www"), "alert_url": ruleURL})),
-			buttons: []string{"Dashboard", "Alert rule", "Graph"},
+			buttons: []string{"Dashboard", "Alert rule"},
 			urls:    map[string]string{"Dashboard": dashboard("www"), "Alert rule": ruleURL},
 		},
 		{
@@ -587,7 +645,7 @@ func Test_defaultCard_links(t *testing.T) {
 			msg: group("firing",
 				alert("firing", "a.example.org", template.KV{"dashboard_url": dashboard("a"), "alert_url": ruleURL}),
 				alert("firing", "b.example.org", template.KV{"dashboard_url": dashboard("b"), "alert_url": ruleURL})),
-			buttons: []string{"Alert rule", "Alertmanager", "Silence", "Graph"},
+			buttons: []string{"Alert rule", "Alertmanager", "Silence"},
 			urls:    map[string]string{"Alert rule": ruleURL},
 			rows: []string{
 				"[https://a.example.org/](" + dashboard("a") + ")",
@@ -598,7 +656,7 @@ func Test_defaultCard_links(t *testing.T) {
 			msg: group("firing",
 				alert("firing", "a.example.org", template.KV{"dashboard_url": dashboard("all")}),
 				alert("firing", "b.example.org", template.KV{"dashboard_url": dashboard("all")})),
-			buttons: []string{"Dashboard", "Alertmanager", "Silence", "Graph"},
+			buttons: []string{"Dashboard", "Alertmanager", "Silence"},
 			urls:    map[string]string{"Dashboard": dashboard("all")},
 			rows:    []string{"https://a.example.org/", "https://b.example.org/"},
 		},

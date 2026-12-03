@@ -245,7 +245,7 @@ contacts: @Ann Lee (primary), @Jane Doe (backup)   who to call; @ when firing an
 > Details                                     one alert, collapsed: its details
 > Troubleshooting       access · check · mitigate     collapsed
 > All labels and annotations                 8        collapsed
-[Dashboard] [Alert rule] [Alertmanager] [Silence] [Runbook] [Graph]
+[Dashboard] [Alert rule] [Alertmanager] [Silence] [Runbook] [Graph: only without a Dashboard]
 ```
 
 - **Colours**: red for critical, orange for warning, blue otherwise, green
@@ -275,6 +275,10 @@ contacts: @Ann Lee (primary), @Jane Doe (backup)   who to call; @ when firing an
   | namespace | `namespace` | `Namespace/web` |
   | object | `object` (e.g. `Service/www`), else the first Kubernetes label of `deployment`, `statefulset`, `daemonset`, `cronjob`, `job_name`, `persistentvolumeclaim`, `horizontalpodautoscaler`, `pod`, `node` | `Deployment/api` |
 
+  The object's kind is taken from the first alert, so a group about three
+  Deployments is not shown as the pod of the exporter they share
+  (kube-state-metrics); when the alerts are about different objects the
+  line stops at the namespace and the table names them.
   A Kubernetes alert reads `Env: prod · Cluster: prod-1 · Namespace/web ·
   Deployment/api`; an alert about a server `IDC: eu-1 · Project: shop · Env:
   stage · Host: web1.example.org`. It comes first because a reader does not
@@ -288,25 +292,29 @@ contacts: @Ann Lee (primary), @Jane Doe (backup)   who to call; @ when firing an
 - **Facts** are the alert's labels (for a group, the labels all its alerts
   share), except those shown elsewhere or of no use to a reader:
   `alertname`, `severity`, the labels of the where line, `prometheus`,
-  `endpoint`, `container`, `service`. The full set is under "All labels and
-  annotations".
+  `endpoint`, `container`, `service` - and, for an alert about a Kubernetes
+  object, the exporter's `instance`, `job` and `pod` (a pod alert keeps its
+  pod). The full set is under "All labels and annotations".
 - **A group** lists its alerts in a collapsed section, as a table that
   scrolls past about six rows - also on a resolved card. The first column
-  is the first of the labels `host`, `instance`, `pod`, `name`, `job`,
-  `container` that the alerts do not all share, and it names the section
-  with the count: "Affected pods (12)"; "Alerts (2)" when none of them
-  differs. When the alerts have different summaries, each row shows its
-  own; each alert's details open under its row (see [Details in the
+  is the Kubernetes object when the alerts are about different ones
+  ("Affected deployments (3)"), else the first of the labels `host`,
+  `instance`, `pod`, `name`, `job`, `container` that the alerts do not all
+  share, and it names the section with the count: "Affected pods (12)";
+  "Alerts (2)" when none of them differs. When the alerts have different
+  summaries or descriptions, each row shows its own; a resolved row says
+  when it ended; each alert's details open under its row (see [Details in the
   rule](#details-in-the-rule)).
 - **Buttons**: Dashboard (annotation `dashboard_url`: the dashboard of what
   the alert is about), Alert rule (annotation `alert_url`: where the rule
   is defined, e.g. in Grafana), Alertmanager (the group's alerts), Silence
   (a new silence with the alert's labels, for a group the group's), Runbook
   (annotation `runbook_url`, or `runbook`), Graph (the rule's expression in
-  Prometheus). A group gets only the links its alerts share; when each
-  alert has its own `dashboard_url` (one per probed site, say), the table
-  links each row to it instead. A resolved card keeps Dashboard, Alert rule
-  and Graph.
+  Prometheus; only when the rule has no `dashboard_url` - the expression of a
+  state alert draws a flat line, the dashboard shows what happened). A
+  group gets only the links its alerts share; when each alert has its own
+  `dashboard_url` (one per probed site, say), the table links each row to
+  it instead. A resolved card keeps Dashboard, Alert rule and Graph.
 - **Teams mobile** does not render every element (icons, badges, code
   blocks); each of them carries a fallback - plain text, or nothing for the
   icon - so the card still reads there.

@@ -17,7 +17,7 @@
     > Details                                  one alert, collapsed: its details
     > Troubleshooting                          collapsed: access, check, mitigate
     > All labels and annotations               collapsed
-    [Dashboard] [Alert rule] [Alertmanager] [Silence] [Runbook] [Graph]
+    [Dashboard] [Alert rule] [Alertmanager] [Silence] [Runbook] [Graph: only without a Dashboard]
 
   How it is written: the card is built as data - dict (a JSON object), list
   (a JSON array), append, set - and written once, at the end, with toJson.
@@ -483,8 +483,11 @@
        each alert's own dashboard instead. Alertmanager: the group's alerts.
        Silence: a new silence with the matchers filled in - the alert's
        labels, for a group the group's. Runbook: the rule's runbook_url.
-       Graph: the rule's expression in Prometheus. A resolved group keeps
-       Dashboard, Alert rule and Graph: what happened, not what to do. */ -}}
+       Graph: the rule's expression in Prometheus - only when the rule has no
+       dashboard: the author's dashboard shows what the alert is about, while
+       the expression of a state alert ("the rollout is stuck: 1") draws a
+       flat line. A resolved group keeps Dashboard, Alert rule and Graph:
+       what happened, not what to do. */ -}}
 {{- $links := .CommonAnnotations -}}
 {{- if $one }}{{ $links = $first.Annotations }}{{ end -}}
 {{- $actions := list -}}
@@ -499,7 +502,9 @@
         "url" (printf "%s/#/silences/new?filter=%s" .ExternalURL (labelMatchers $silence | urlComponent))) -}}
 {{- end -}}
 {{- if and $firing $runbook }}{{ $actions = append $actions (dict "type" "Action.OpenUrl" "title" "Runbook" "iconUrl" "icon:BookOpen" "url" $runbook) }}{{ end -}}
-{{- with $first.GeneratorURL }}{{ $actions = append $actions (dict "type" "Action.OpenUrl" "title" "Graph" "iconUrl" "icon:DataTrending" "url" .) }}{{ end -}}
+{{- if not (index $first.Annotations "dashboard_url" | trim) -}}
+  {{- with $first.GeneratorURL }}{{ $actions = append $actions (dict "type" "Action.OpenUrl" "title" "Graph" "iconUrl" "icon:DataTrending" "url" .) }}{{ end -}}
+{{- end -}}
 
 {{- /* ---- The card ------------------------------------------------------- */ -}}
 

@@ -609,7 +609,8 @@ func Test_defaultCard_noExternalURL(t *testing.T) {
 
 // The dashboard_url and alert_url annotations: the Dashboard and Alert rule
 // buttons, first, also on a resolved card. A group gets only the links its
-// alerts share; a dashboard they do not share is linked from each row.
+// alerts share; a dashboard they do not share is linked from each row. With
+// a dashboard there is no Graph button: the dashboard shows the alert better.
 func Test_defaultCard_links(t *testing.T) {
 	const ruleURL = "https://grafana.example.org/alerting/list?search=EndpointDown"
 	dashboard := func(name string) string { return "https://grafana.example.org/d/site?var-target=" + name }
@@ -629,14 +630,14 @@ func Test_defaultCard_links(t *testing.T) {
 			name: "one alert",
 			msg: group("firing", alert("firing", "www.example.org",
 				template.KV{"dashboard_url": " " + dashboard("www") + "\n", "alert_url": ruleURL, "runbook_url": "https://runbooks.example.org/x"})),
-			buttons: []string{"Dashboard", "Alert rule", "Alertmanager", "Silence", "Runbook", "Graph"},
+			buttons: []string{"Dashboard", "Alert rule", "Alertmanager", "Silence", "Runbook"},
 			urls:    map[string]string{"Dashboard": dashboard("www"), "Alert rule": ruleURL},
 		},
 		{
 			name: "resolved keeps the links",
 			msg: group("resolved", alert("resolved", "www.example.org",
 				template.KV{"dashboard_url": dashboard("www"), "alert_url": ruleURL})),
-			buttons: []string{"Dashboard", "Alert rule", "Graph"},
+			buttons: []string{"Dashboard", "Alert rule"},
 			urls:    map[string]string{"Dashboard": dashboard("www"), "Alert rule": ruleURL},
 		},
 		{
@@ -644,7 +645,7 @@ func Test_defaultCard_links(t *testing.T) {
 			msg: group("firing",
 				alert("firing", "a.example.org", template.KV{"dashboard_url": dashboard("a"), "alert_url": ruleURL}),
 				alert("firing", "b.example.org", template.KV{"dashboard_url": dashboard("b"), "alert_url": ruleURL})),
-			buttons: []string{"Alert rule", "Alertmanager", "Silence", "Graph"},
+			buttons: []string{"Alert rule", "Alertmanager", "Silence"},
 			urls:    map[string]string{"Alert rule": ruleURL},
 			rows: []string{
 				"[https://a.example.org/](" + dashboard("a") + ")",
@@ -655,7 +656,7 @@ func Test_defaultCard_links(t *testing.T) {
 			msg: group("firing",
 				alert("firing", "a.example.org", template.KV{"dashboard_url": dashboard("all")}),
 				alert("firing", "b.example.org", template.KV{"dashboard_url": dashboard("all")})),
-			buttons: []string{"Dashboard", "Alertmanager", "Silence", "Graph"},
+			buttons: []string{"Dashboard", "Alertmanager", "Silence"},
 			urls:    map[string]string{"Dashboard": dashboard("all")},
 			rows:    []string{"https://a.example.org/", "https://b.example.org/"},
 		},

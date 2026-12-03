@@ -296,7 +296,8 @@
        a large group does not push everything else down. The count is in
        the title, not the hint, because a phone leaves the hint out. */ -}}
 {{- if not $one -}}
-  {{- /* A dashboard the alerts do not share is linked from each row. */ -}}
+  {{- /* A dashboard the alerts do not share is linked from each row, as a
+         "Dashboard" link of its own under the row's name (below). */ -}}
   {{- $sharedDashboard := index .CommonAnnotations "dashboard_url" -}}
   {{- $rows := list (dict "type" "TableRow" "cells" (list
         (dict "type" "TableCell" "items" (list (dict "type" "TextBlock" "text" ($rowTitle | default "alert") "weight" "Bolder")))
@@ -307,9 +308,7 @@
     {{- $what := list -}}
     {{- $name := dict -}}
     {{- if $rowKey -}}
-      {{- $rowText := index .Labels $rowKey | mdEscape -}}
-      {{- if not $sharedDashboard }}{{ with index .Annotations "dashboard_url" | trim }}{{ $rowText = printf "[%s](%s)" $rowText . }}{{ end }}{{ end -}}
-      {{- $name = dict "type" "TextBlock" "text" $rowText "fontType" "Monospace" "wrap" true -}}
+      {{- $name = dict "type" "TextBlock" "text" (index .Labels $rowKey | mdEscape) "fontType" "Monospace" "wrap" true -}}
     {{- end -}}
     {{- /* Its details, collapsed under the row. The row's first line opens
            them: an arrow, the row's name, and the details' title, small and
@@ -341,6 +340,13 @@
       {{- with index .Annotations "description" }}{{ $what = append $what (dict "type" "TextBlock" "text" (mdEscape .) "wrap" true "isSubtle" true "spacing" "None") }}{{ end -}}
     {{- end -}}
     {{- if not $what }}{{ $what = append $what (dict "type" "TextBlock" "text" (index .Labels "alertname" | mdEscape) "wrap" true) }}{{ end -}}
+    {{- /* The alert's own dashboard: a link of its own under the row, never
+           on the row's name - the first line of a row with details opens
+           them, so a link there could not be clicked, and a plain name does
+           not look like a link. */ -}}
+    {{- if not $sharedDashboard -}}
+      {{- with index .Annotations "dashboard_url" | trim }}{{ $what = append $what (dict "type" "TextBlock" "text" (printf "[Dashboard](%s)" .) "size" "Small" "wrap" true "spacing" "Small") }}{{ end -}}
+    {{- end -}}
     {{- if $details -}}
       {{- $lines := list -}}
       {{- range splitList "\n" $details }}{{ if trim . }}{{ $lines = append $lines (dict "type" "TextBlock" "text" (trimSuffix "\r" . | mdEscape) "fontType" "Monospace" "size" "Small" "wrap" true "spacing" "Small") }}{{ end }}{{ end -}}

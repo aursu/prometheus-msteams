@@ -313,8 +313,9 @@ contacts: @Ann Lee (primary), @Jane Doe (backup)   who to call; @ when firing an
   Prometheus; only when the rule has no `dashboard_url` - the expression of a
   state alert draws a flat line, the dashboard shows what happened). A
   group gets only the links its alerts share; when each alert has its own
-  `dashboard_url` (one per probed site, say), the table links each row to
-  it instead. A resolved card keeps Dashboard, Alert rule and Graph.
+  `dashboard_url` (one per probed site, say), each row of the table gets a
+  "Dashboard" link of its own under its name - not on the name, which opens
+  the row's details. A resolved card keeps Dashboard, Alert rule and Graph.
 - **Teams mobile** does not render every element (icons, badges, code
   blocks); each of them carries a fallback - plain text, or nothing for the
   icon - so the card still reads there.

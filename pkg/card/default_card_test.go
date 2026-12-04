@@ -641,6 +641,7 @@ func Test_defaultCard_links(t *testing.T) {
 			urls:    map[string]string{"Dashboard": dashboard("www"), "Alert rule": ruleURL},
 		},
 		{
+			// The name stays plain; the link is a line of its own under it.
 			name: "group, own dashboards: linked from the rows",
 			msg: group("firing",
 				alert("firing", "a.example.org", template.KV{"dashboard_url": dashboard("a"), "alert_url": ruleURL}),
@@ -648,8 +649,8 @@ func Test_defaultCard_links(t *testing.T) {
 			buttons: []string{"Alert rule", "Alertmanager", "Silence"},
 			urls:    map[string]string{"Alert rule": ruleURL},
 			rows: []string{
-				"[https://a.example.org/](" + dashboard("a") + ")",
-				"[https://b.example.org/](" + dashboard("b") + ")"},
+				"https://a.example.org/", "[Dashboard](" + dashboard("a") + ")",
+				"https://b.example.org/", "[Dashboard](" + dashboard("b") + ")"},
 		},
 		{
 			name: "group, shared dashboard: the button, plain rows",
@@ -914,6 +915,43 @@ func Test_defaultCard_detailsGroup(t *testing.T) {
 	// A row without details is named by a plain line.
 	if !slices.Contains(textsOf(card), "web3") {
 		t.Errorf("the row without details lost its name: %q", textsOf(card))
+	}
+}
+
+// A group whose alerts have their own dashboards and details: each row's
+// "Dashboard" link is a line of its own, outside the line that opens the
+// details - inside it, a click would open the details instead.
+func Test_defaultCard_rowDashboardWithDetails(t *testing.T) {
+	withDashboard := func(a template.Alert) template.Alert {
+		a.Annotations["dashboard_url"] = "https://grafana.example.org/d/host?var-host=" + a.Labels["host"]
+		return a
+	}
+	card := renderDefault(t, group("firing",
+		withDashboard(hostAlert("web1", "10.0.0.1:9100", "web1: error one")),
+		withDashboard(hostAlert("web2", "10.0.0.2:9100", ""))))
+
+	table := textsOf(findElements(card, "Table")[0])
+	for _, host := range []string{"web1", "web2"} {
+		link := "[Dashboard](https://grafana.example.org/d/host?var-host=" + host + ")"
+		if !slices.Contains(table, link) {
+			t.Errorf("no %q in the table: %q", link, table)
+		}
+		if slices.Contains(table, "["+host+"](https://grafana.example.org/d/host?var-host="+host+")") {
+			t.Errorf("the row's name %s is still the link", host)
+		}
+	}
+	for _, cs := range findElements(card, "ColumnSet") {
+		if cs["selectAction"] == nil {
+			continue
+		}
+		for _, s := range textsOf(cs) {
+			if strings.Contains(s, "](") {
+				t.Errorf("a link inside the line that opens the details: %q", s)
+			}
+		}
+	}
+	if slices.Contains(actionTitles(card), "Dashboard") {
+		t.Error("a Dashboard button although the alerts have different dashboards")
 	}
 }
 
